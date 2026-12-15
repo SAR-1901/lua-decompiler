@@ -179,6 +179,8 @@ pub struct FuncBody {
     pub has_vararg: bool,
     /// Lua 5.5 named vararg parameter: `function f(a, ...t)`.
     pub vararg_name: Option<String>,
+    /// Optional decompiler diagnostics rendered beside the function header.
+    pub debug_comment: Option<String>,
     pub body:       Block,
 }
 
