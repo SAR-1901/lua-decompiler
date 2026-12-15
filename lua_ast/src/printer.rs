@@ -109,7 +109,8 @@ impl Printer {
 
     fn write_function_stat(&mut self, head: &str, f: &FuncBody, method: bool) {
         let params = if method { fmt_params_from(f, 1) } else { fmt_params_from(f, 0) };
-        self.line(format!("{}({})", head, params));
+        let comment = f.debug_comment.as_deref().map(|s| format!(" --[[ {} ]]", s)).unwrap_or_default();
+        self.line(format!("{}({}){}", head, params, comment));
         self.indent += 1;
         self.write_block(&f.body);
         self.indent -= 1;
@@ -446,11 +447,12 @@ fn expr_inner(expr: &Expr, indent: usize) -> String {
 
         Expr::Function(body) => {
             let params = fmt_params_from(body, 0);
+            let comment = body.debug_comment.as_deref().map(|s| format!(" --[[ {} ]]", s)).unwrap_or_default();
             if body.body.is_empty() {
-                return format!("function({}) end", params);
+                return format!("function({}){} end", params, comment);
             }
             let inner = print_block(&body.body, indent + 1);
-            format!("function({})\n{}\n{}end", params, inner, "  ".repeat(indent))
+            format!("function({}){}\n{}\n{}end", params, comment, inner, "  ".repeat(indent))
         }
 
         Expr::Table(fields) => {
