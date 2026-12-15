@@ -254,7 +254,8 @@ fn env_to_globals(body: &mut Block, globals: &BTreeSet<String>) {
 }
 
 /// `method`: the function is stored into a table field, so an unnamed first
-/// parameter is presumably `self`.  `boxed_up`: which upvalues hold boxes
+for (var, suggestion) in names::semantic_names(&body) { debug.entry(var).or_insert(suggestion); }
+    /// parameter is presumably `self`.  `boxed_up`: which upvalues hold boxes
 /// (see [`Lifter::box_op`]).  `force_flat`: skip structuring.
 fn decompile_fn(
     proto: &Proto,
