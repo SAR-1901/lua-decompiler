@@ -72,12 +72,19 @@ pub fn run(proto: &Proto, mode: Mode, flatten: bool) -> String {
         Mode::Disassemble => luadec_disassemble_str(proto, 0, Some("0")),
         Mode::Cfg if proto.version >= 0x54 || proto.luau || proto.jit > 0 => decompiler::flow_dot(proto),
         Mode::Cfg => decompiler::cfg::Cfg::build(proto).to_dot(),
-        Mode::Decompile if flatten => decompiler::decompile_cff(proto),
-        Mode::Decompile => decompiler::decompile(proto),
+        Mode::Decompile => {
+            let opts = decompiler::Options { reuse_locals: true, debug_info: true };
+            let block = if flatten {
+                decompiler::decompile_cff_to_block_with(proto, opts)
+            } else {
+                decompiler::decompile_to_block_with(proto, opts)
+            };
+            lua_ast::print_block(&block, 0)
+        }
         Mode::Deobfuscate => {
             // One name per variable for the deobfuscator; it applies the
             // locals limit itself at the end.
-            let opts = decompiler::Options { reuse_locals: false };
+            let opts = decompiler::Options { reuse_locals: false, debug_info: false };
             let mut block = if flatten {
                 decompiler::decompile_cff_to_block_with(proto, opts)
             } else {
