@@ -46,10 +46,12 @@ pub struct Options {
     /// turns this off — it needs one name per variable — and applies the
     /// limit itself afterwards.
     pub reuse_locals: bool,
+    /// Add line/upvalue diagnostics to emitted function headers.
+    pub debug_info: bool,
 }
 
 impl Default for Options {
-    fn default() -> Self { Options { reuse_locals: true } }
+    fn default() -> Self { Options { reuse_locals: true, debug_info: false } }
 }
 
 /// Decompile a top-level `Proto` to a Lua AST block.
@@ -212,6 +214,7 @@ fn materialize_packs(body: &mut Block, pack: &[bool], version: u8, luau: bool) {
                                 params: vec![],
                                 has_vararg: true,
                                 vararg_name: None,
+                                debug_comment: None,
                                 body: vec![lua_ast::Stat::Return(vec![Expr::Table(vec![
                                     lua_ast::TableField::NameField("n".into(), count),
                                     lua_ast::TableField::ValueField(Expr::Vararg),
@@ -254,9 +257,7 @@ fn env_to_globals(body: &mut Block, globals: &BTreeSet<String>) {
 }
 
 /// `method`: the function is stored into a table field, so an unnamed first
-
-    /// parameter is presumably `self`.  `boxed_up`: which upvalues hold boxes
-        
+/// parameter is presumably `self`.  `boxed_up`: which upvalues hold boxes
 /// (see [`Lifter::box_op`]).  `force_flat`: skip structuring.
 fn decompile_fn(
     proto: &Proto,
@@ -402,6 +403,9 @@ fn decompile_fn(
         // LuaJIT bit operator instructions are printed as `bit.*` calls.
         avoid.insert("bit".into());
     }
+    for (var, suggestion) in names::semantic_names(&body) {
+        debug.entry(var).or_insert(suggestion);
+    }
     let names = names::assign(&all, &params, &debug, &kinds, &avoid);
     declare::rename(&mut body, &names);
 
@@ -423,10 +427,22 @@ fn decompile_fn(
 
     let mut param_names: Vec<String> = params.iter().map(|v| names[v].clone()).collect();
     let vararg_name = if named_vararg { param_names.pop() } else { None };
+    let debug_comment = if ctx.opts.debug_info {
+        let mut parts = vec![format!("Line: {}", proto.linedefined)];
+        let captures: Vec<String> = upnames.iter().enumerate().filter_map(|(i, name)| {
+            if name == "_ENV" { return None; }
+            let kind = proto.upvalue_infos.get(i).map(|u| if u.on_stack { "ref" } else { "copy" }).unwrap_or("copy");
+            Some(format!("{} ({})", name, kind))
+        }).collect();
+        if !captures.is_empty() { parts.push(format!("Upvalues: {}", captures.join(", "))); }
+        parts.push(format!("Stack: {}", proto.maxstacksize));
+        Some(parts.join(" | "))
+    } else { None };
     FuncBody {
         params: param_names,
         has_vararg: proto.is_vararg != 0,
         vararg_name,
+        debug_comment,
         body,
     }
 }
