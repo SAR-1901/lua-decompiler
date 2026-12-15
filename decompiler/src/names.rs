@@ -103,3 +103,124 @@ pub fn assign(
     }
     out
 }
+
+
+
+use lua_ast::{Block, Expr, Stat};
+
+pub fn semantic_names(body: &Block) -> BTreeMap<VarId, String> {
+    let mut out = BTreeMap::new();
+    let mut assignments = Vec::new();
+    collect_assignments(body, &mut assignments);
+    for _ in 0..4 {
+        let before = out.len();
+        for (id, rhs) in &assignments {
+            if let Some(name) = semantic_expr_name(rhs, &out) { out.entry(*id).or_insert(name); }
+        }
+        if out.len() == before { break; }
+    }
+    out
+}
+
+fn collect_assignments(body: &Block, out: &mut Vec<(VarId, Expr)>) {
+    for stat in body {
+        match stat {
+            Stat::Local { names, values } => {
+                for (lhs, rhs) in names.iter().zip(values.iter()) {
+                    if let Some(id) = var_name_id(lhs) { out.push((id, rhs.clone())); }
+                }
+            }
+            Stat::Assign { lhs, rhs } => {
+                for (lhs, rhs) in lhs.iter().zip(rhs.iter()) {
+                    if let Some(id) = var_id(lhs) { out.push((id, rhs.clone())); }
+                }
+            }
+            _ => {}
+        }
+        crate::astpass::for_each_child(stat, &mut |child| collect_assignments(child, out));
+    }
+}
+
+fn var_id(expr: &Expr) -> Option<VarId> {
+    let Expr::Name(name) = expr else { return None };
+    name.strip_prefix("@v").and_then(|value| value.parse().ok())
+}
+
+fn var_name_id(name: &str) -> Option<VarId> {
+    name.strip_prefix("@v").and_then(|value| value.parse().ok())
+}
+
+fn ident_tail(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::Name(name) if is_lua_ident(name) => Some(name),
+        Expr::Index { key, .. } => key.as_str_utf8().filter(|name| is_lua_ident(name)),
+        _ => None,
+    }
+}
+
+fn expr_name(expr: &Expr, suggestions: &BTreeMap<VarId, String>) -> Option<String> {
+    if let Some(name) = ident_tail(expr) { return Some(name.to_owned()); }
+    if let Some(id) = var_id(expr) { return suggestions.get(&id).cloned(); }
+    None
+}
+
+fn expr_path(expr: &Expr) -> Option<Vec<String>> {
+    match expr {
+        Expr::Name(name) if is_lua_ident(name) => Some(vec![name.clone()]),
+        Expr::Index { table, key } => {
+            let mut path = expr_path(table)?;
+            path.push(key.as_str_utf8()?.to_owned());
+            Some(path)
+        }
+        _ => None,
+    }
+}
+
+fn lower_camel(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn semantic_expr_name(expr: &Expr, suggestions: &BTreeMap<VarId, String>) -> Option<String> {
+    match expr {
+        Expr::Name(name) if matches!(name.as_str(), "workspace" | "script") => Some(name.clone()),
+        Expr::Index { table, key } => {
+            let member = key.as_str_utf8()?;
+            if let Some(path) = expr_path(expr) {
+                if path.len() >= 3 && path[0] == "Enum" {
+                    let enum_type = &path[path.len() - 2];
+                    let enum_member = &path[path.len() - 1];
+                    return Some(format!("{}{}", lower_camel(enum_member), enum_type));
+                }
+            }
+            let base = expr_name(table, suggestions)?;
+            if base == "_G" && member == "classes" { return Some("classes".into()); }
+            if base == "_G" && member == "NEXT" { return Some("NEXT".into()); }
+            if base == "classes" { return Some(format!("{}Module", lower_camel(member))); }
+            if base == "game" { return Some(member.to_owned()); }
+            if base == "CFrame" && member == "fromOrientation" { return Some(member.to_owned()); }
+            None
+        }
+        Expr::Call { func, args } => {
+            let member = ident_tail(func)?;
+            let base = match func.as_ref() { Expr::Index { table, .. } => expr_name(table, suggestions), _ => None }?;
+            if base == "game" && member == "GetService" {
+                if let Some(Expr::Str(value)) = args.first() {
+                    if let Ok(name) = std::str::from_utf8(value) { return Some(name.to_owned()); }
+                }
+            }
+            if base == "Enum" { return Some(format!("{}Value", lower_camel(member))); }
+            match (base.as_str(), member) {
+                ("CFrame", "fromOrientation") => Some("fromOrientation".into()),
+                ("Random", "new") => Some("randomGenerator".into()),
+                ("RaycastParams", "new") => Some("raycastParams".into()),
+                ("CFrame", "new") => Some("cframe".into()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
