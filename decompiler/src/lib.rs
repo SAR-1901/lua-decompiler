@@ -20,6 +20,11 @@ mod flow;
 mod ir;
 mod lift;
 mod names;
+mod optimize;
+mod metadata;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpvalueDetail { Name, Kind, Index }
 mod simplify;
 mod structure;
 mod webs;
@@ -48,10 +53,24 @@ pub struct Options {
     pub reuse_locals: bool,
     /// Add line/upvalue diagnostics to emitted function headers.
     pub debug_info: bool,
+    pub rename_aliases: bool,
+    pub include_function_name: bool,
+    pub include_source_line: bool,
+    pub include_upvalues: bool,
+    pub upvalue_detail: UpvalueDetail,
+    pub remove_redundant_assignments: bool,
+    pub constant_folding: bool,
+    pub inline_expressions: bool,
+    pub recover_inlined_calls: bool,
+    pub type_inference: bool,
 }
 
 impl Default for Options {
-    fn default() -> Self { Options { reuse_locals: true, debug_info: false } }
+    fn default() -> Self { Options { reuse_locals: true, debug_info: false,
+        rename_aliases: true, include_function_name: true, include_source_line: true,
+        include_upvalues: true, upvalue_detail: UpvalueDetail::Index,
+        remove_redundant_assignments: true, constant_folding: true,
+        inline_expressions: true, recover_inlined_calls: true, type_inference: true } }
 }
 
 /// Decompile a top-level `Proto` to a Lua AST block.
@@ -211,6 +230,7 @@ fn materialize_packs(body: &mut Block, pack: &[bool], version: u8, luau: bool) {
                                 args: vec![Expr::Str(b"#".to_vec()), Expr::Vararg],
                             };
                             let packer = FuncBody {
+                                param_types: vec![],
                                 params: vec![],
                                 has_vararg: true,
                                 vararg_name: None,
@@ -327,10 +347,10 @@ fn decompile_fn(
     for _ in 0..4 {
         let mut changed = false;
         for b in blocks.iter_mut() {
-            changed |= simplify::fold_block(b, &mut facts);
+            if ctx.opts.inline_expressions { changed |= simplify::fold_block(b, &mut facts); }
             changed |= simplify::build_constructors(b, &mut facts);
             changed |= simplify::fold_forgen(b, &mut facts);
-            changed |= simplify::fold_block(b, &mut facts);
+            if ctx.opts.inline_expressions { changed |= simplify::fold_block(b, &mut facts); }
         }
         if !changed { break; }
     }
@@ -362,7 +382,7 @@ fn decompile_fn(
     astpass::prune_labels(&mut body);
     astpass::simplify(&mut body);
     // Fold temporaries that crossed control flow (e.g. around `a or b`).
-    for _ in 0..3 {
+    for _ in 0..if ctx.opts.inline_expressions {3} else {0} {
         let mut defs = vec![0u32; nv];
         let mut uses = vec![0u32; nv];
         let mut loop_vars = BTreeSet::new();
@@ -383,6 +403,8 @@ fn decompile_fn(
     let skip: BTreeSet<VarId> = params.iter().copied().collect();
     declare::place(&mut body, &skip);
     declare::hoist_for_labels(&mut body);
+    if ctx.opts.remove_redundant_assignments { optimize::clean_copies(&mut body, &facts.pinned); }
+    if proto.luau && ctx.opts.constant_folding { lua_ast::transform_block(&mut body, &mut optimize::fold); }
     if ctx.opts.reuse_locals {
         declare::coalesce(&mut body, params.len());
         declare::spill(&mut body, params.len(), nv);
@@ -403,14 +425,19 @@ fn decompile_fn(
         // LuaJIT bit operator instructions are printed as `bit.*` calls.
         avoid.insert("bit".into());
     }
-    for (var, suggestion) in names::semantic_names(&body) {
-        debug.entry(var).or_insert(suggestion);
+    if ctx.opts.rename_aliases {
+        for (var, suggestion) in names::semantic_names(&body) {
+            debug.entry(var).or_insert(suggestion);
+        }
     }
+    let param_types = if ctx.opts.type_inference && proto.luau {
+        optimize::infer(&mut body, &params, &mut debug, &proto.luau_param_types)
+    } else { vec![] };
     let names = names::assign(&all, &params, &debug, &kinds, &avoid);
     declare::rename(&mut body, &names);
 
     // Nested functions.
-    fill_closures(&mut body, proto, ctx, &closure_boxes);
+    fill_closures(&mut body, proto, ctx, &closure_boxes, &d);
 
     astpass::finalize(&mut body, true);
     // Luau has no goto: `continue`, else a dispatch loop over flat code.
@@ -424,25 +451,18 @@ fn decompile_fn(
         }
     }
     astpass::rename_labels(&mut body);
+    if proto.luau && ctx.opts.recover_inlined_calls && !flat_mode {
+        optimize::recover_calls(&mut body, &params.iter().map(|v|names[v].clone()).collect::<Vec<_>>());
+    }
 
     let mut param_names: Vec<String> = params.iter().map(|v| names[v].clone()).collect();
     let vararg_name = if named_vararg { param_names.pop() } else { None };
-    let debug_comment = if ctx.opts.debug_info {
-        let mut parts = vec![format!("Line: {}", proto.linedefined)];
-        let captures: Vec<String> = upnames.iter().enumerate().filter_map(|(i, name)| {
-            if name == "_ENV" { return None; }
-            let kind = proto.upvalue_infos.get(i).map(|u| if u.on_stack { "ref" } else { "copy" }).unwrap_or("copy");
-            Some(format!("{} ({})", name, kind))
-        }).collect();
-        if !captures.is_empty() { parts.push(format!("Upvalues: {}", captures.join(", "))); }
-        parts.push(format!("Stack: {}", proto.maxstacksize));
-        Some(parts.join(" | "))
-    } else { None };
     FuncBody {
         params: param_names,
         has_vararg: proto.is_vararg != 0,
         vararg_name,
-        debug_comment,
+        param_types,
+        debug_comment: None,
         body,
     }
 }
@@ -512,7 +532,7 @@ fn method_closures(b: &Block, out: &mut BTreeSet<usize>) {
     }
 }
 
-fn fill_closures(body: &mut Block, proto: &Proto, ctx: &Ctx, boxes: &BTreeMap<usize, Vec<bool>>) {
+fn fill_closures(body: &mut Block, proto: &Proto, ctx: &Ctx, boxes: &BTreeMap<usize, Vec<bool>>, d: &ir::Decoded) {
     let mut methods = BTreeSet::new();
     method_closures(body, &mut methods);
     lua_ast::transform_block(body, &mut |e: &mut Expr| {
@@ -525,7 +545,16 @@ fn fill_closures(body: &mut Block, proto: &Proto, ctx: &Ctx, boxes: &BTreeMap<us
         }).collect();
         let is_env: Vec<bool> = upnames.iter().map(|n| n == "_ENV").collect();
         let boxed: Vec<bool> = boxes.get(&idx).cloned().unwrap_or_default();
-        let f = decompile_fn(child, &upnames, &is_env, &boxed, ctx, methods.contains(&idx), false);
+        let mut f = decompile_fn(child, &upnames, &is_env, &boxed, ctx, methods.contains(&idx), false);
+        if ctx.opts.debug_info {
+            let mut sites = d.ins.iter().filter_map(|op| match op {
+                ir::Ins::Closure { idx: j, caps, .. } if *j == idx => Some(caps.as_slice()),
+                _ => None,
+            });
+            let first = sites.next().unwrap_or_default();
+            let caps = if sites.all(|other| other == first) { first } else { &[] };
+            f.debug_comment = metadata::comment(child, &upnames, caps, ctx.opts);
+        }
         *e = Expr::Function(Box::new(f));
     });
 }
