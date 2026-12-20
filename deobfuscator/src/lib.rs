@@ -130,6 +130,10 @@ pub fn walk_expr(e: &Expr, f: &mut impl FnMut(&Expr)) {
 /// Every pass only rewrites what it can prove equivalent (see
 /// [`util`] for the shared checks), so the result behaves like the input.
 pub fn deobfuscate(block: &mut Block) {
+    deobfuscate_with(block, true, true, true);
+}
+
+pub fn deobfuscate_with(block: &mut Block, fold: bool, inline: bool, copies: bool) {
     let fixpoint = |block: &mut Block, f: &mut dyn FnMut(&mut Block)| {
         for _ in 0..8 {
             let s0 = lua_ast::print_block(block, 0);
@@ -147,37 +151,37 @@ pub fn deobfuscate(block: &mut Block) {
 
     // Constants.
     fixpoint(block, &mut |b| {
-        pass2_prop::run(b);
-        pass1_fold::run(b);
-        pass_stdlib::run(b);
+        if inline && copies { pass2_prop::run(b); }
+        if fold { pass1_fold::run(b); }
+        if fold { pass_stdlib::run(b); }
         pass_cond::run(b);
-        pass_once::run(b);
+        if inline { pass_once::run(b); }
     });
 
     // Lookup tables.
     pass3_table::run(block);
     pass5_perm::run(block);
-    pass1_fold::run(block);
-    pass4_concat::run(block);
+    if fold { pass1_fold::run(block); }
+    if fold { pass4_concat::run(block); }
 
     // Encrypted strings.
     pass_cipher_dec::run(block);
 
     // Helper functions and constant tables.
     fixpoint(block, &mut |b| {
-        pass_const_func::run(b);
-        pass_eval::run(b);
-        pass_fold_tables::run(b);
-        pass2_prop::run(b);
-        pass1_fold::run(b);
-        pass_stdlib::run(b);
+        if fold { pass_const_func::run(b); }
+        if fold { pass_eval::run(b); }
+        if fold { pass_fold_tables::run(b); }
+        if inline && copies { pass2_prop::run(b); }
+        if fold { pass1_fold::run(b); }
+        if fold { pass_stdlib::run(b); }
         pass_cond::run(b);
-        pass_once::run(b);
+        if inline { pass_once::run(b); }
     });
 
     // Names and clean-up.
-    pass_func_alias::run(block);
-    pass_dce::run(block);
+    if inline && copies { pass_func_alias::run(block); }
+    if copies { pass_dce::run(block); }
     pass6_dead::run(block);
     pass8_rename::run(block);
     pass9_desugar::run(block);
