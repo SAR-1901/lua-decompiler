@@ -67,31 +67,51 @@ pub fn process(data: &[u8], mode: Mode, flatten: bool) -> Result<String, String>
     Ok(run(&proto, mode, flatten))
 }
 
+pub use decompiler::{Options, UpvalueDetail};
+pub use lua_ast::{FormatOptions, CommentLayout};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    pub format: FormatOptions,
+    pub decompiler: Options,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self { format: FormatOptions::default(), decompiler: Options { debug_info: true, ..Options::default() } }
+    }
+}
+
 pub fn run(proto: &Proto, mode: Mode, flatten: bool) -> String {
+    run_with(proto, mode, flatten, &Settings::default())
+}
+
+pub fn run_with(proto: &Proto, mode: Mode, flatten: bool, settings: &Settings) -> String {
+    let mut format = settings.format;
+    format.scoped_condition_bindings &= proto.luau;
     match mode {
         Mode::Disassemble => luadec_disassemble_str(proto, 0, Some("0")),
         Mode::Cfg if proto.version >= 0x54 || proto.luau || proto.jit > 0 => decompiler::flow_dot(proto),
         Mode::Cfg => decompiler::cfg::Cfg::build(proto).to_dot(),
         Mode::Decompile => {
-            let opts = decompiler::Options { reuse_locals: true, debug_info: true };
+            let opts = settings.decompiler;
             let block = if flatten {
                 decompiler::decompile_cff_to_block_with(proto, opts)
             } else {
                 decompiler::decompile_to_block_with(proto, opts)
             };
-            lua_ast::print_block(&block, 0)
+            lua_ast::print_block_with(&block, 0, &format)
         }
         Mode::Deobfuscate => {
             // One name per variable for the deobfuscator; it applies the
             // locals limit itself at the end.
-            let opts = decompiler::Options { reuse_locals: false, debug_info: false };
+            let opts = Options { reuse_locals: false, ..settings.decompiler };
             let mut block = if flatten {
                 decompiler::decompile_cff_to_block_with(proto, opts)
             } else {
                 decompiler::decompile_to_block_with(proto, opts)
             };
-            deobfuscator::deobfuscate(&mut block);
-            lua_ast::print_block(&block, 0)
+            deobfuscator::deobfuscate_with(&mut block, opts.constant_folding, opts.inline_expressions, opts.remove_redundant_assignments);
+            lua_ast::print_block_with(&block, 0, &format)
         }
     }
 }
