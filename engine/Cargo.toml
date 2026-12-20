@@ -8,4 +8,4 @@ decompiler = { path = "../decompiler" }
 disassembler = { path = "../disassembler" }
 deobfuscator = { path = "../deobfuscator" }
 lua_ast = { path = "../lua_ast" }
-luac-parser = { git = "https://github.com/jte/luac-parser-rs" }
+luac-parser = { path = "../vendor/luac-parser" }
