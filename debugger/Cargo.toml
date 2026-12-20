@@ -9,4 +9,5 @@ path = "src/main.rs"
 
 [dependencies]
 disassembler = { path = "../disassembler" }
-luac-parser   = { git = "https://github.com/jte/luac-parser-rs" }
+luac-parser   = { path = "../vendor/luac-parser" }
+
