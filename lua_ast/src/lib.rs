@@ -176,6 +176,8 @@ pub enum UnOp {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FuncBody {
     pub params:     Vec<String>,
+    /// Optional Luau annotation for each parameter (the AST names remain plain).
+    pub param_types: Vec<Option<String>>,
     pub has_vararg: bool,
     /// Lua 5.5 named vararg parameter: `function f(a, ...t)`.
     pub vararg_name: Option<String>,
@@ -246,7 +248,10 @@ pub fn tbc_arg(s: &Stat) -> Option<&Expr> {
 // ---------------------------------------------------------------------------
 
 mod printer;
-pub use printer::{expr_str, is_lua_ident, is_valid_lvalue, lua_string_literal, print_block};
+mod bindings;
+mod layout;
+pub use layout::{FormatOptions, CommentLayout};
+pub use printer::{print_block_with, expr_str, is_lua_ident, is_valid_lvalue, lua_string_literal, print_block};
 
 
 // ---------------------------------------------------------------------------

@@ -581,6 +581,7 @@ mod lop {
     pub const JUMPXEQKNIL: u32 = 77; pub const JUMPXEQKB: u32 = 78; pub const JUMPXEQKN: u32 = 79;
     pub const JUMPXEQKS: u32 = 80; pub const IDIV: u32 = 81; pub const IDIVK: u32 = 82;
     pub const GETUDATAKS: u32 = 83; pub const SETUDATAKS: u32 = 84; pub const NAMECALLUDATA: u32 = 85;
+    pub const CALLFB: u32 = 87;
     pub const FASTPCALL: u32 = 89;
 
     /// Instructions followed by an AUX word (Luau/BytecodeUtils.h).
@@ -671,7 +672,7 @@ fn decode_luau(proto: &Proto) -> Decoded {
             }
             lop::NAMECALL => Ins::SelfOp { a, obj: b as Reg, key: Rk::K(aux) },
             lop::NAMECALLUDATA => Ins::SelfOp { a, obj: b as Reg, key: Rk::K(aux & 0xFFFF) },
-            lop::CALL => Ins::Call { a, args: a + 1, nargs: opt(b), nret: opt(c) },
+            lop::CALL | lop::CALLFB => Ins::Call { a, args: a + 1, nargs: opt(b), nret: opt(c) },
             lop::RETURN => Ins::Return { a, n: opt(b) },
             lop::JUMP | lop::JUMPBACK => Ins::Jmp { target: jd, close: None },
             lop::JUMPX => Ins::Jmp { target: to(((i as i32) >> 8) as i64), close: None },

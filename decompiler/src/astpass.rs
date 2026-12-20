@@ -278,14 +278,7 @@ pub fn simplify(b: &mut Vec<Stat>) {
                     }
                 }
             }
-            // `X = X`
-            if let Stat::Assign { lhs, rhs } = &b[i] {
-                if lhs.len() == 1 && rhs.len() == 1 && var_id(&lhs[0]).is_some() && lhs[0] == rhs[0] {
-                    b.remove(i);
-                    changed = true;
-                    continue;
-                }
-            }
+            // Local copies are handled separately after declaration placement.
             i += 1;
         }
         // Nothing after an unconditional jump is reachable.
