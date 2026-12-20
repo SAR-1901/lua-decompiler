@@ -346,6 +346,8 @@ pub struct LocVar {
 pub struct Proto {
     /// Lua version byte from the chunk header (0x51 .. 0x54).
     pub version: u8,
+    pub luau_param_types: Vec<u8>,
+    pub debug_name: Option<String>,
     pub linedefined: u64,
     pub numparams: u8,
     pub is_vararg: u8,
@@ -429,6 +431,8 @@ impl From<LuaChunk> for Proto {
         Proto {
             version,
             locals,
+            luau_param_types: chunk.luau_param_types,
+            debug_name: if luau { String::from_utf8(chunk.name).ok().filter(|n| !n.is_empty()) } else { None },
             linedefined: chunk.line_defined,
             numparams: chunk.num_params,
             is_vararg: chunk.is_vararg.is_some() as u8,
